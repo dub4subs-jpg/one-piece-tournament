@@ -352,6 +352,67 @@ class ClipboardTest(unittest.TestCase):
         _, got = self.request("/api/event", key="test-shop-key")
         return self.request("/api/event", "PUT", {"baseRev": got["rev"], "event": event}, key="test-shop-key")
 
+    def player_row(self, pid, book_id, name, losses=0):
+        return {
+            "id": pid, "bookId": book_id, "name": name,
+            "wins": 0, "losses": losses, "draws": 0, "points": 0, "byes": 0,
+            "omw": 0, "opponents": [], "dropped": False,
+        }
+
+    def open_round(self, event_id, result=None):
+        return {
+            "eventId": event_id,
+            "eventName": "Toxic Gauntlet",
+            "phase": "swiss",
+            "players": [self.player_row("a", "ba", "Nami"), self.player_row("b", "bb", "Robin")],
+            "rounds": [{
+                "id": "r1",
+                "kind": "swiss",
+                "number": 1,
+                "name": "Swiss Round 1",
+                "pairings": [{
+                    "id": "m1", "table": 1, "a": "a", "b": "b",
+                    "result": result, "bye": False, "resultAt": 10 if result else 0,
+                    "resultBy": "desk" if result else None,
+                }],
+            }],
+            "swissRounds": 4,
+            "championId": None,
+            "startedAt": 1,
+            "prizes": {"places": [], "perWinCents": 0},
+            "payout": None,
+            "updatedAt": 100,
+        }
+
+    def test_late_player_can_join_after_the_start(self):
+        _, saved = self.replace_event(self.open_round("ev-late-open"))
+        repaired = self.open_round("ev-late-open")
+        repaired["players"].append(self.player_row("c", "bc", "Sanji"))
+        repaired["rounds"][0]["pairings"] = [
+            {"id": "m9", "table": 1, "a": "a", "b": "c", "result": None, "bye": False, "resultAt": 0},
+            {"id": "m8", "table": "BYE", "a": "b", "b": None, "result": "a", "bye": True, "resultAt": 1, "resultBy": "desk"},
+        ]
+        status, saved = self.request("/api/event", "PUT", {"baseRev": 0, "event": repaired}, key="test-shop-key")
+        self.assertEqual(status, 200)
+        names = [player["name"] for player in saved["event"]["players"]]
+        self.assertIn("Sanji", names)
+        self.assertEqual([match["id"] for match in saved["event"]["rounds"][0]["pairings"]], ["m9", "m8"])
+
+        _, saved = self.replace_event(self.open_round("ev-late-scored", result="a"))
+        missed = self.open_round("ev-late-scored", result="a")
+        missed["players"].append(self.player_row("c", "bc", "Sanji", losses=1))
+        missed["rounds"][0]["pairings"].append({
+            "id": "late1", "table": 0, "a": "c", "b": None,
+            "result": "b", "bye": False, "resultAt": 30, "resultBy": "desk",
+        })
+        status, saved = self.request("/api/event", "PUT", {"baseRev": 0, "event": missed}, key="test-shop-key")
+        self.assertEqual(status, 200)
+        pairings = {match["id"]: match for match in saved["event"]["rounds"][0]["pairings"]}
+        self.assertEqual(pairings["m1"]["result"], "a")
+        self.assertEqual(pairings["late1"]["result"], "b")
+        self.assertIsNone(pairings["late1"]["b"])
+        self.assertIn("Sanji", [player["name"] for player in saved["event"]["players"]])
+
     def test_round_stays_on_the_server(self):
         status, _ = self.request("/api/event", "PUT", {"baseRev": 0, "event": self.sample_event(event_id="ev-round")})
         self.assertEqual(status, 401)

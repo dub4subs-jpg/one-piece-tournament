@@ -292,7 +292,11 @@
       a.byes += mul;
       return;
     }
-    if (!b || !match.result) return;
+    if (!b) {
+      if (match.result === "b") a.losses += mul;
+      return;
+    }
+    if (!match.result) return;
     if (match.result === "draw") {
       a.draws += mul;
       b.draws += mul;
@@ -352,6 +356,46 @@
 
   function roundComplete(round) {
     return round && round.pairings.every((m) => m.result);
+  }
+
+  function roundHasReportedGames(round) {
+    return Boolean(round && round.pairings.some((m) => m.b && m.result));
+  }
+
+  function addLatePlayer(name) {
+    if (state.phase !== "swiss") return false;
+    const clean = String(name || "").trim().replace(/\s+/g, " ");
+    if (!clean) return false;
+    const round = currentRound();
+    if (!round) return false;
+    const reported = roundHasReportedGames(round);
+    const question = reported
+      ? `${clean} missed this round. Add them with a loss for this round? They play next round. Games already in stay.`
+      : `No games are in yet. Add ${clean} and pair this round again?`;
+    if (!confirm(question)) return false;
+    if (!addPlayer(clean, true)) return false;
+    if (reported) {
+      const player = state.players[state.players.length - 1];
+      round.pairings.push({
+        id: uid(),
+        table: 0,
+        a: player.id,
+        b: null,
+        result: "b",
+        bye: false,
+        resultAt: Date.now(),
+        resultBy: "desk",
+        claims: { a: null, b: null },
+        dispute: false
+      });
+    } else {
+      round.pairings = pairSwiss();
+    }
+    rebuildRecords();
+    saveEvent();
+    refocus = "lateName";
+    render();
+    return true;
   }
 
   function swissPlayed() {
@@ -1247,7 +1291,7 @@
           ${contactLine(row)}
         </span>
         <span class="row-actions">
-          ${state.phase === "setup" ? `<button type="button" data-take="${escapeHtml(row.id)}">Add</button>` : `<span class="rec">Next event</span>`}
+          ${state.phase === "setup" ? `<button type="button" data-take="${escapeHtml(row.id)}">Add</button>` : state.phase === "swiss" ? `<button type="button" data-take="${escapeHtml(row.id)}">Add now</button>` : `<span class="rec">Next event</span>`}
           <button type="button" class="icon-btn" data-reset-phone="${escapeHtml(row.name)}">New phone</button>
         </span>
       </li>`).join("");
@@ -1460,7 +1504,13 @@
     waiting = waiting.filter((item) => item.id !== id);
     const already = state.players.some((player) => player.name.toLowerCase() === row.name.toLowerCase());
     if (!already && state.phase === "setup") addPlayer(row.name);
-    else render();
+    else if (!already && state.phase === "swiss") {
+      if (!addLatePlayer(row.name)) {
+        waiting.push(row);
+        render();
+        return;
+      }
+    } else render();
     try {
       await fetch(apiUrl(`/api/waiting/${encodeURIComponent(id)}/take`), { method: "POST", headers: shopHeaders() });
     } catch {
@@ -1622,6 +1672,12 @@
         ${round.pairings.map((m) => {
           const a = playerById(m.a);
           const b = m.b ? playerById(m.b) : null;
+          if (!m.b && !m.bye) {
+            return `<article class="match">
+              <div class="head"><span>Missed round</span><span>Loss</span></div>
+              <div class="seat"><span class="who">${escapeHtml(a.name)}</span> <span class="rec">${recordOf(a)}</span></div>
+            </article>`;
+          }
           if (m.bye) {
             return `<article class="match">
               <div class="head"><span>Bye</span><span>+3 points</span></div>
@@ -1759,6 +1815,18 @@
           <button type="button" class="danger secondary" data-reset>Reset</button>
         </div>
       </div>
+      <section class="panel">
+        <h3>Someone just walked in</h3>
+        <p class="lede">If no games are reported yet, this round is paired again with them in it. If a game is already reported, they take a loss for this round and play the next one.</p>
+        <div class="field">
+          <label for="lateName">Name</label>
+          <div class="row">
+            <input id="lateName" placeholder="Name" autocomplete="off" autocapitalize="words" />
+            <button type="button" id="addLate">Add them</button>
+          </div>
+        </div>
+        <ul class="player-list" id="waitingList">${waitingListHtml()}</ul>
+      </section>
       <nav class="tabs">
         <button type="button" data-tab="pairings" class="${tab === "pairings" ? "active" : ""}">Pairings</button>
         <button type="button" data-tab="standings" class="${tab === "standings" ? "active" : ""}">Standings</button>
@@ -2019,6 +2087,13 @@
       }
       if (t.id === "addPlayer") {
         addPlayer(document.getElementById("playerName").value);
+        return;
+      }
+      if (t.id === "addLate") {
+        const box = document.getElementById("lateName");
+        if (addLatePlayer(box ? box.value : "")) {
+          if (box) box.value = "";
+        }
         return;
       }
       if (t.id === "bulkAdd") {

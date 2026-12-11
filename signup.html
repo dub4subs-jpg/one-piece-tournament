@@ -181,6 +181,13 @@
         actions.innerHTML = "";
         return;
       }
+      if (data.status === "missed") {
+        title.textContent = "You missed this round";
+        lede.textContent = "You take a loss for this round. The next pairing includes you.";
+        note.textContent = "";
+        actions.innerHTML = "";
+        return;
+      }
       if (data.status === "bye") {
         title.textContent = data.roundName || "Bye";
         lede.textContent = "You have a bye this round. You get the win. Sit tight.";

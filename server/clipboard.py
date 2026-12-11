@@ -760,6 +760,43 @@ def merge_match(base, other):
     return base
 
 
+def round_has_reported_game(pairing_round):
+    for match in (pairing_round or {}).get("pairings") or []:
+        if match.get("b") and match.get("result"):
+            return True
+    return False
+
+
+def keep_late_arrival(base_rounds, incoming_rounds):
+    """A late name can join the open round without erasing a game already reported."""
+    if not base_rounds or not incoming_rounds:
+        return base_rounds
+    base = base_rounds[-1]
+    incoming = incoming_rounds[-1]
+    if base.get("id") != incoming.get("id"):
+        return base_rounds
+    incoming_pairings = incoming.get("pairings") or []
+    if not round_has_reported_game(base):
+        base["pairings"] = incoming_pairings
+        return base_rounds
+    seated = set()
+    have = set()
+    for match in base.get("pairings") or []:
+        have.add(match.get("id"))
+        if match.get("a"):
+            seated.add(match["a"])
+        if match.get("b"):
+            seated.add(match["b"])
+    for match in incoming_pairings:
+        if match.get("id") in have or match.get("b") or match.get("bye"):
+            continue
+        if match.get("result") != "b" or match.get("a") in seated:
+            continue
+        base.setdefault("pairings", []).append(match)
+        seated.add(match.get("a"))
+    return base_rounds
+
+
 def overlay_results(base_rounds, extra_rounds):
     extra = {}
     for pairing_round in extra_rounds:
@@ -778,8 +815,8 @@ def merge_players(base, incoming, setup):
     for player in incoming:
         old = by_id.get(player["id"])
         if not old:
-            if setup:
-                by_id[player["id"]] = player
+            # A player who walks in after the start still has to be saved.
+            by_id[player["id"]] = player
             continue
         if (player.get("droppedAt") or 0) > (old.get("droppedAt") or 0):
             old["dropped"] = player["dropped"]
@@ -806,6 +843,7 @@ def merge_event(stored, stored_rev, incoming, base_rev):
     event = json.loads(json.dumps(stored))
     event["players"] = merge_players(event["players"], incoming["players"], event["phase"] == "setup")
     event["rounds"] = overlay_results(event["rounds"], incoming["rounds"])
+    event["rounds"] = keep_late_arrival(event["rounds"], incoming["rounds"])
     have = {pairing_round["id"] for pairing_round in event["rounds"]}
     max_number = max([pairing_round["number"] for pairing_round in event["rounds"]] or [0])
     for pairing_round in incoming["rounds"]:
@@ -904,6 +942,12 @@ def table_for(name_key):
     if not match:
         view = blank_table(shown, "done" if finished else "out")
         view["roundName"] = pairing_round.get("name")
+        return view
+    if not match.get("b") and not match.get("bye"):
+        view = blank_table(shown, "done" if finished else "missed")
+        view["roundName"] = pairing_round.get("name")
+        view["official"] = "loss"
+        view["locked"] = True
         return view
     if match.get("bye"):
         view = blank_table(shown, "done" if finished else "bye")
