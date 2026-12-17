@@ -1004,6 +1004,10 @@ class Handler(BaseHTTPRequestHandler):
         return self.client_address[0]
 
     def loopback(self):
+        # A platform proxy often connects from 127.0.0.1 and forwards the real
+        # visitor. The desk key stays on the machine in that case.
+        if self.headers.get("X-Forwarded-For") or self.headers.get("X-Vercel-Forwarded-For") or self.headers.get("Forwarded"):
+            return False
         return self.client_ip() in ("127.0.0.1", "::1")
 
     def send_json(self, code, payload):
