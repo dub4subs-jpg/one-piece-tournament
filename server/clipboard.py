@@ -1485,6 +1485,8 @@ class Handler(BaseHTTPRequestHandler):
             "/privacy.html": "privacy.html",
             "/desk": "index.html",
             "/desk.html": "index.html",
+            "/os": "os.html",
+            "/os.html": "os.html",
         }
         if path in pages:
             rel = pages[path]

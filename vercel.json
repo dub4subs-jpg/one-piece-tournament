@@ -1,5 +1,12 @@
 {
   "cleanUrls": true,
+  "rewrites": [
+    { "source": "/", "destination": "/signup.html" },
+    { "source": "/signup", "destination": "/signup.html" },
+    { "source": "/desk", "destination": "/index.html" },
+    { "source": "/privacy", "destination": "/privacy.html" },
+    { "source": "/os", "destination": "/os.html" }
+  ],
   "headers": [
     {
       "source": "/(.*)",
